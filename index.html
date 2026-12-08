@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DC OPS — Симулятор диспетчерской дата-центра</title>
+<style>
+:root{
+  --bg:#0b0f14; --panel:#11161d; --panel2:#0d1218; --border:#1c2733;
+  --text:#c9d1d9; --muted:#6e7f8d; --accent:#58a6ff; --green:#3fb950;
+  --yellow:#d29922; --orange:#f0883e; --red:#f85149; --purple:#bc8cff;
+  --mono:'Cascadia Mono','JetBrains Mono',Consolas,'Courier New',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);
+  background-image:
+    radial-gradient(1200px 600px at 70% -10%, rgba(88,166,255,.05), transparent 60%),
+    linear-gradient(rgba(28,39,51,.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(28,39,51,.22) 1px, transparent 1px);
+  background-size:auto,32px 32px,32px 32px;
+  color:var(--text);
+  font:14px/1.45 'Segoe UI',system-ui,-apple-system,sans-serif;
+  padding:14px;
+}
+header{
+  display:flex;flex-wrap:wrap;align-items:center;gap:12px;
+  padding:10px 16px;margin-bottom:14px;
+  background:var(--panel);border:1px solid var(--border);border-radius:8px;
+}
+header .logo{font-weight:700;letter-spacing:2px;color:var(--accent);font-size:16px}
+header .logo span{color:var(--muted);font-weight:400;letter-spacing:0}
+.hstats{display:flex;flex-wrap:wrap;gap:18px;margin-left:auto;font-family:var(--mono);font-size:12px}
+.hstats b{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px;font-weight:400}
+.hstats .v{font-size:14px;color:var(--text)}
+.grid{
+  display:grid;gap:14px;
+  grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);
+  grid-template-areas:"cluster controls" "power latency" "log log";
+}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow:hidden;min-width:0}
+.panel>.ptitle{
+  display:flex;align-items:center;gap:8px;
+  padding:8px 14px;border-bottom:1px solid var(--border);
+  font-size:11px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);
+  background:var(--panel2);
+}
+.ptitle .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green)}
+.ptitle .dot.warn{background:var(--yellow);box-shadow:0 0 6px var(--yellow)}
+.ptitle .dot.crit{background:var(--red);box-shadow:0 0 6px var(--red)}
+.cluster-panel{grid-area:cluster}
+.controls-panel{grid-area:controls}
+.power-panel{grid-area:power}
+.lat-panel{grid-area:latency}
+.log-panel{grid-area:log}
+.canvas-wrap{position:relative;width:100%;height:540px}
+.canvas-wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer}
+.chart-wrap{position:relative;width:100%;height:190px}
+.chart-wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.legend{
+  display:flex;flex-wrap:wrap;gap:14px;padding:8px 14px;border-top:1px solid var(--border);
+  font-family:var(--mono);font-size:11px;color:var(--muted);
+}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.ctrl-body{padding:14px;display:flex;flex-direction:column;gap:14px}
+.ctrl-group h3{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);margin-bottom:8px;font-weight:600}
+.btn{
+  display:block;width:100%;padding:9px 12px;margin-bottom:8px;
+  background:#161d26;color:var(--text);border:1px solid var(--border);border-radius:6px;
+  font:600 12px/1.2 'Segoe UI',system-ui,sans-serif;letter-spacing:.5px;
+  cursor:pointer;transition:background .15s,border-color .15s,transform .05s;text-align:left;
+}
+.btn:hover{background:#1c2530;border-color:#2c3e50}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{border-color:#1f6feb55;background:#132a46;color:#79c0ff}
+.btn.primary:hover{background:#17355a}
+.btn.danger{border-color:#f8514955;background:#2d1416;color:#ff7b72}
+.btn.danger:hover{background:#3d1a1d}
+.btn.toggle.on{border-color:var(--green);background:#12261a;color:#56d364;box-shadow:0 0 10px rgba(63,185,80,.2)}
+.seg{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.seg button{
+  flex:1;padding:8px 4px;background:#10161d;color:var(--muted);border:none;
+  font:600 11px 'Segoe UI',system-ui,sans-serif;cursor:pointer;letter-spacing:.3px;
+}
+.seg button+button{border-left:1px solid var(--border)}
+.seg button.active{background:#132a46;color:#79c0ff}
+.hint{font-size:11px;color:var(--muted);line-height:1.5}
+.hint b{color:var(--yellow);font-weight:600}
+.readouts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ro{background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:8px 10px}
+.ro b{display:block;font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:600}
+.ro span{font-family:var(--mono);font-size:16px;color:var(--text)}
+.ro span.warn{color:var(--yellow)} .ro span.crit{color:var(--red)} .ro span.ok{color:var(--green)}
+.log-body{height:210px;overflow-y:auto;padding:6px 10px;font-family:var(--mono);font-size:12px}
+.log-body::-webkit-scrollbar{width:8px}
+.log-body::-webkit-scrollbar-thumb{background:#243040;border-radius:4px}
+.log-line{padding:3px 6px;border-bottom:1px solid #141b23;display:flex;gap:10px;white-space:nowrap}
+.log-line .t{color:var(--muted);flex:0 0 auto}
+.log-line.info{color:var(--text)} .log-line.ok{color:var(--green)}
+.log-line.warn{color:var(--yellow)} .log-line.crit{color:var(--red)}
+.log-line.algo{color:var(--purple)}
+footer{margin-top:14px;text-align:center;color:var(--muted);font-size:11px;font-family:var(--mono)}
+@media (max-width:1100px){
+  .grid{grid-template-columns:1fr;grid-template-areas:"cluster" "controls" "power" "latency" "log"}
+  .canvas-wrap{height:460px}
+}
+@media (max-width:640px){
+  body{padding:8px}
+  .canvas-wrap{height:380px}
+  .hstats{gap:10px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">DC&nbsp;OPS&nbsp;//&nbsp;<span>Cluster Balancer Console v2.4</span></div>
+  <div class="hstats">
+    <div><b>Время</b><div class="v" id="hudClock">--:--:--</div></div>
+    <div><b>Uptime</b><div class="v" id="hudUptime">00:00</div></div>
+    <div><b>Мощность</b><div class="v" id="hudPower">0.0 кВт</div></div>
+    <div><b>Задержка</b><div class="v" id="hudLat">0 мс</div></div>
+    <div><b>Req/s</b><div class="v" id="hudRps">0</div></div>
+    <div><b>Узлов онлайн</b><div class="v" id="hudNodes">6/6</div></div>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel cluster-panel">
+    <div class="ptitle"><span class="dot" id="clusterDot"></span> Схема кластера — серверная RACK-01 <span style="margin-left:auto;font-weight:400">клик по узлу = вкл/выкл питания</span></div>
+    <div class="canvas-wrap"><canvas id="clusterCanvas"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#3fb950"></i>норма (&lt;65°C)</span>
+      <span><i style="background:#d29922"></i>нагрев (65–80°C)</span>
+      <span><i style="background:#f0883e"></i>критично (80–90°C)</span>
+      <span><i style="background:#f85149"></i>авария / throttle (&gt;90°C)</span>
+      <span><i style="background:#58a6ff"></i>пакеты данных</span>
+      <span><i style="background:#39c5cf"></i>аварийное охлаждение</span>
+    </div>
+  </section>
+
+  <aside class="panel controls-panel">
+    <div class="ptitle">Панель управления</div>
+    <div class="ctrl-body">
+      <div class="ctrl-group">
+        <h3>Нагрузка</h3>
+        <button class="btn primary" id="btnBurst">⚡ Всплеск трафика (x3, 15 с)</button>
+        <button class="btn" id="btnIdle">Снизить до холостого хода</button>
+      </div>
+      <div class="ctrl-group">
+        <h3>Алгоритм балансировки</h3>
+        <div class="seg" id="algoSeg">
+          <button data-algo="rr" class="active">Round Robin</button>
+          <button data-algo="lc">Least Conn</button>
+          <button data-algo="st">Smart Thermal</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <h3>Аварийные режимы</h3>
+        <button class="btn toggle" id="btnCooling">❄ Аварийное охлаждение: ВЫКЛ</button>
+        <button class="btn danger" id="btnKillAll">Отключить все узлы</button>
+        <button class="btn" id="btnRestore">Восстановить все узлы</button>
+      </div>
+      <div class="ctrl-group">
+        <h3>Показания</h3>
+        <div class="readouts">
+          <div class="ro"><b>Ср. температура</b><span id="roTemp">--</span></div>
+          <div class="ro"><b>Пик CPU</b><span id="roCpu">--</span></div>
+          <div class="ro"><b>Очередь запросов</b><span id="roQueue">--</span></div>
+          <div class="ro"><b>PUE</b><span id="roPue">--</span></div>
+        </div>
+        <p class="hint">Тепловыделение узла растёт как <b>куб</b> загрузки CPU (V·f-зависимость). При &gt;90°C срабатывает тепловой троттлинг, при 100°C — аварийное отключение узла.</p>
+      </div>
+    </div>
+  </aside>
+
+  <section class="panel power-panel">
+    <div class="ptitle">Потребление энергии, кВт <span style="margin-left:auto;font-family:var(--mono);font-weight:400" id="powerNow">0.0</span></div>
+    <div class="chart-wrap"><canvas id="powerChart"></canvas></div>
+  </section>
+
+  <section class="panel lat-panel">
+    <div class="ptitle">Задержка отклика, мс <span style="margin-left:auto;font-family:var(--mono);font-weight:400" id="latNow">0</span></div>
+    <div class="chart-wrap"><canvas id="latChart"></canvas></div>
+  </section>
+
+  <section class="panel log-panel">
+    <div class="ptitle">Журнал системных событий <button class="btn" id="btnClearLog" style="width:auto;margin:0;padding:3px 10px;font-size:10px">Очистить</button></div>
+    <div class="log-body" id="logBody"></div>
+  </section>
+</main>
+
+<footer>DC OPS SIM • автономный симулятор • без внешних зависимостей • 60 FPS target</footer>
+
+<script>
+'use strict';
+/* ============================================================
+   DC OPS — автономный симулятор диспетчерской ЦОД
+   Модель: тепловой расчёт (C·dT/dt = Q_ген − Q_охл), троттлинг,
+   три алгоритма балансировки, графики и журнал событий.
+   ============================================================ */
+
+// ---------- Утилиты ----------
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const fmt = (v, d = 1) => Number(v).toFixed(d);
+
+// ---------- Константы модели ----------
+const AMBIENT = 22;          // °С, температура в холодном проходе
+const NODE_COUNT = 6;
+const T_WARN = 65, T_CRIT = 80, T_THROTTLE = 90, T_SHUTDOWN = 100;
+const HEAT_IDLE_KW = 0.35;   // тепловыделение в холостую, кВт
+const HEAT_FULL_KW = 3.1;    // тепловыделение при 100% CPU, кВт
+const THERMAL_C = 55;        // теплоёмкость стойки, кДж/°С (инерция)
+const COOL_BASE = 0.055;     // кВт на °С превышения (штатный контур)
+const COOL_EMERG = 0.130;    // кВт на °С (аварийное охлаждение)
+const FAN_IDLE_KW = 0.9;     // мощность вентиляторов кластера
+const FAN_EMERG_KW = 3.4;    // доп. мощность аварийного контура
+const UPS_LOSS = 0.06;       // 6% потери на преобразовании
+const BASE_RPS = 900;        // базовый поток запросов, req/s
+const BURST_MULT = 3.0, BURST_TIME = 15;
+const CAP_PER_NODE = 260;    // пропускная способность узла, req/s при 100% CPU
+const SVC_TIME = 0.35;       // среднее время обслуживания запроса, с
+
+// ---------- Состояние ----------
+const servers = [];
+for (let i = 0; i < NODE_COUNT; i++) {
+  servers.push({
+    id: i, name: 'NODE-' + String(i + 1).padStart(2, '0'),
+    online: true, cpu: rand(0.15, 0.3), vram: rand(0.2, 0.4),
+    temp: rand(34, 42), conn: 0, rps: 0, throttle: 0,
+    shutdownCooldown: 0, fanSpin: 0.4
+  });
+}
+
+const state = {
+  algo: 'rr', rrIndex: 0,
+  burstLeft: 0, cooling: false,
+  time: 0, arrivals: BASE_RPS, dropped: 0, queue: 0,
+  latency: 6, powerIT: 0, powerFacility: 0, pue: 1.1,
+  histPower: [], histLat: [], histT: [],
+  packets: [], spawnAcc: 0, sampleAcc: 0
+};
+
+// ---------- Журнал ----------
+const logBody = document.getElementById('logBody');
+function log(msg, cls = 'info') {
+  const t = new Date().toLocaleTimeString('ru-RU');
+  const div = document.createElement('div');
+  div.className = 'log-line ' + cls;
+  const ts = document.createElement('span');
+  ts.className = 't'; ts.textContent = t;
+  const tx = document.createElement('span');
+  tx.textContent = msg;
+  div.appendChild(ts); div.appendChild(tx);
+  logBody.prepend(div);
+  while (logBody.children.length > 120) logBody.removeChild(logBody.lastChild);
+}
+log('Система мониторинга DC OPS запущена. Обнаружено узлов: ' + NODE_COUNT, 'ok');
+log('Алгоритм балансировки: ROUND ROBIN', 'algo');
+
+// ---------- Балансировка ----------
+function onlineServers() { return servers.filter(s => s.online); }
+
+function pickServer() {
+  const on = onlineServers();
+  if (on.length === 0) return null;
+  if (state.algo === 'rr') {
+    const idx = state.rrIndex % on.length;
+    state.rrIndex++;
+    return on[idx];
+  }
+  if (state.algo === 'lc') {
+    return on.reduce((a, b) => (b.conn < a.conn ? b : a));
+  }
+  // Smart Thermal: штраф за температуру и троттлинг
+  let best = on[0], bestScore = Infinity;
+  for (const s of on) {
+    const score = s.conn / CAP_PER_NODE
+      + Math.max(0, (s.temp - 55) / 45) * 2.2
+      + s.throttle * 3
+      + (s.cpu > 0.92 ? 1.5 : 0);
+    if (score < bestScore) { bestScore = score; best = s; }
+  }
+  return best;
+}
+
+// ---------- Пакеты данных между узлами ----------
+function spawnPackets(dt) {
+  const on = onlineServers();
+  if (on.length < 2) return;
+  const rate = clamp(state.arrivals / 60, 2, 40); // пакетов в секунду
+  state.spawnAcc += dt * rate;
+  while (state.spawnAcc >= 1 && state.packets.length < 90) {
+    state.spawnAcc -= 1;
+    let a = on[(Math.random() * on.length) | 0];
+    let b = on[(Math.random() * on.length) | 0];
+    let guard = 0;
+    while (b === a && guard++ < 8) b = on[(Math.random() * on.length) | 0];
+    if (a === b) continue;
+    state.packets.push({
+      from: a.id, to: b.id, t: 0,
+      speed: rand(0.5, 1.1),
+      hot: Math.random() < 0.25 // «тяжёлый» пакет
+    });
+  }
+}
+function updatePackets(dt) {
+  for (let i = state.packets.length - 1; i >= 0; i--) {
+    const p = state.packets[i];
+    p.t += dt * p.speed * (state.burstLeft > 0 ? 1.8 : 1);
+    if (p.t >= 1) state.packets.splice(i, 1);
+  }
+}
+
+// ---------- Физический шаг ----------
+function step(dt) {
+  state.time += dt;
+
+  // Поток запросов: базовый + медленная волна + всплеск
+  const wave = 1 + 0.18 * Math.sin(state.time * 0.07) + 0.08 * Math.sin(state.time * 0.31 + 2);
+  let target = BASE_RPS * wave;
+  if (state.burstLeft > 0) {
+    state.burstLeft -= dt;
+    target *= BURST_MULT;
+    if (state.burstLeft <= 0) log('Всплеск трафика завершён, поток нормализован', 'info');
+  }
+  state.arrivals = lerp(state.arrivals, target, clamp(dt * 2, 0, 1));
+
+  const on = onlineServers();
+  const perNode = on.length ? state.arrivals / on.length : 0;
+  const totalCap = on.length * CAP_PER_NODE;
+  state.queue = Math.max(0, state.arrivals - totalCap);
+  if (state.queue > 0) state.dropped += state.queue * dt;
+
+  for (const s of servers) {
+    if (!s.online) {
+      s.temp = lerp(s.temp, AMBIENT, clamp(dt * 0.06, 0, 1));
+      s.cpu = lerp(s.cpu, 0, clamp(dt * 3, 0, 1));
+      s.vram = lerp(s.vram, 0, clamp(dt * 1.5, 0, 1));
+      s.conn = 0; s.rps = 0; s.throttle = 0;
+      s.fanSpin = lerp(s.fanSpin, 0, clamp(dt * 2, 0, 1));
+      continue;
+    }
+
+    // Доля трафика и целевая загрузка CPU (с учётом троттлинга)
+    const throttled = s.temp >= T_THROTTLE;
+    const cap = CAP_PER_NODE * (throttled ? 0.55 : 1);
+    s.rps = Math.min(perNode, cap);
+    const wantCpu = clamp(s.rps / CAP_PER_NODE, 0.04, 1);
+    s.cpu = lerp(s.cpu, wantCpu, clamp(dt * 1.6, 0, 1));
+    s.throttle = lerp(s.throttle, throttled ? 1 : 0, clamp(dt * 2, 0, 1));
+    s.conn = Math.round(s.rps * SVC_TIME);
+
+    // VRAM: зависит от CPU и соединений, плавный дрейф
+    const vramTarget = clamp(0.18 + s.cpu * 0.55 + (s.conn / (CAP_PER_NODE * SVC_TIME)) * 0.22, 0.05, 0.98);
+    s.vram = lerp(s.vram, vramTarget + 0.02 * Math.sin(state.time * 0.9 + s.id), clamp(dt * 0.8, 0, 1));
+
+    // --- Тепловой расчёт: C·dT/dt = Q_ген − Q_охл ---
+    // Q_ген нелинейна (V·f-зависимость): ~CPU^2.6
+    const qGen = HEAT_IDLE_KW + (HEAT_FULL_KW - HEAT_IDLE_KW) * Math.pow(s.cpu, 2.6);
+    // Q_охл = k·(T − T_amb); k растёт с оборотами вентиляторов
+    const kCool = (state.cooling ? COOL_EMERG : COOL_BASE) * (0.55 + 0.45 * s.fanSpin);
+    const qCool = kCool * (s.temp - AMBIENT);
+    s.temp += ((qGen - qCool) / THERMAL_C) * dt * 60;
+    s.temp = clamp(s.temp, AMBIENT - 2, 130);
+
+    // Вентиляторы реагируют на температуру
+    const fanTarget = clamp((s.temp - 30) / 60, 0.25, 1) * (state.cooling ? 1 : 0.85);
+    s.fanSpin = lerp(s.fanSpin, fanTarget, clamp(dt * 1.2, 0, 1));
+
+    // Аварийное отключение при перегреве
+    if (s.shutdownCooldown > 0) s.shutdownCooldown -= dt;
+    if (s.temp >= T_SHUTDOWN && s.shutdownCooldown <= 0) {
+      s.online = false; s.shutdownCooldown = 20;
+      log(`АВАРИЙНОЕ ОТКЛЮЧЕНИЕ: ${s.name} — перегрев ${fmt(s.temp)}°С`, 'crit');
+    }
+  }
+
+  // Агрегаты: мощность, PUE
+  let it = 0, tSum = 0, nOn = 0, maxTemp = 0;
+  for (const s of servers) {
+    if (!s.online) continue;
+    nOn++;
+    it += 0.42 + 2.6 * Math.pow(s.cpu, 1.15);
+    tSum += s.temp; maxTemp = Math.max(maxTemp, s.temp);
+  }
+  const fans = FAN_IDLE_KW + (state.cooling ? FAN_EMERG_KW : 0);
+  state.powerIT = it;
+  state.powerFacility = (it + fans) * (1 + UPS_LOSS);
+  state.pue = it > 0.01 ? state.powerFacility / it : 1;
+
+  // Задержка отклика: очередь + утилизация + троттлинг + потеря узлов
+  const util = totalCap > 0 ? state.arrivals / totalCap : 1;
+  const offlinePenalty = (NODE_COUNT - nOn) * 14;
+  const throttlePenalty = servers.reduce((a, s) => a + s.throttle * 18, 0);
+  const latTarget = 5 + Math.pow(clamp(util, 0, 3), 2.4) * 42
+    + (state.queue > 0 ? state.queue * 0.09 : 0)
+    + offlinePenalty + throttlePenalty
+    + (maxTemp > T_CRIT ? (maxTemp - T_CRIT) * 1.2 : 0);
+  state.latency = lerp(state.latency, clamp(latTarget, 3, 999), clamp(dt * 2.5, 0, 1));
+
+  // История для графиков: сэмпл каждые 0.25 с, окно 60 с
+  state.sampleAcc += dt;
+  if (state.sampleAcc >= 0.25) {
+    state.sampleAcc = 0;
+    state.histPower.push(state.powerFacility);
+    state.histLat.push(state.latency);
+    state.histT.push(maxTemp);
+    if (state.histPower.length > 240) { state.histPower.shift(); state.histLat.shift(); state.histT.shift(); }
+  }
+
+  spawnPackets(dt);
+  updatePackets(dt);
+  return { nOn, avgTemp: nOn ? tSum / nOn : AMBIENT, maxTemp };
+}
+
+// ============================================================
+//  РЕНДЕР КЛАСТЕРА (Canvas)
+// ============================================================
+const clusterCv = document.getElementById('clusterCanvas');
+const cctx = clusterCv.getContext('2d');
+let CW = 0, CH = 0, rackRects = [];
+
+function fitCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== (w * dpr) || cv.height !== (h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w, h };
+}
+
+function tempColor(t, online) {
+  if (!online) return '#3a4450';
+  if (t < T_WARN) return '#3fb950';
+  if (t < T_CRIT) return '#d29922';
+  if (t < T_THROTTLE) return '#f0883e';
+  return '#f85149';
+}
+
+function layoutRacks(w, h) {
+  rackRects = [];
+  const cols = w > 620 ? 3 : 2;
+  const rows = Math.ceil(NODE_COUNT / cols);
+  const mx = 26, my = 22, gx = 30, gy = 34;
+  const rw = Math.min((w - mx * 2 - gx * (cols - 1)) / cols, 250);
+  const rh = Math.min((h - my * 2 - gy * (rows - 1)) / rows, 210);
+  const ox = (w - (rw * cols + gx * (cols - 1))) / 2;
+  const oy = (h - (rh * rows + gy * (rows - 1))) / 2;
+  for (let i = 0; i < NODE_COUNT; i++) {
+    const c = i % cols, r = (i / cols) | 0;
+    rackRects.push({ x: ox + c * (rw + gx), y: oy + r * (rh + gy), w: rw, h: rh });
+  }
+}
+
+function drawCluster(now) {
+  const { w, h } = fitCanvas(clusterCv);
+  CW = w; CH = h;
+  layoutRacks(w, h);
+  const ctx = cctx;
+
+  // Фон
+  ctx.fillStyle = '#0d1218';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(28,39,51,.5)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 34) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 34) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+  const centers = rackRects.map(r => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }));
+
+  // Сетевая фабрика (full mesh): линии между онлайн-узлами
+  ctx.lineWidth = 1;
+  for (let i = 0; i < NODE_COUNT; i++) {
+    if (!servers[i].online) continue;
+    for (let j = i + 1; j < NODE_COUNT; j++) {
+      if (!servers[j].online) continue;
+      ctx.strokeStyle = 'rgba(88,166,255,.10)';
+      ctx.beginPath();
+      ctx.moveTo(centers[i].x, centers[i].y);
+      ctx.lineTo(centers[j].x, centers[j].y);
+      ctx.stroke();
+    }
+  }
+
+  // Пакеты данных
+  for (const p of state.packets) {
+    const a = centers[p.from], b = centers[p.to];
+    const x = lerp(a.x, b.x, p.t), y = lerp(a.y, b.y, p.t);
+    const col = p.hot ? '240,136,62' : '88,166,255';
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 7);
+    g.addColorStop(0, `rgba(${col},.9)`);
+    g.addColorStop(1, `rgba(${col},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgba(${col},1)`;
+    ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 7); ctx.fill();
+  }
+
+  // Стойки
+  for (let i = 0; i < NODE_COUNT; i++) drawRack(ctx, servers[i], rackRects[i], now);
+
+  // Подсказка при наведении
+  if (hoverIdx >= 0) drawTooltip(ctx, servers[hoverIdx]);
+
+  // Индикатор всплеска
+  if (state.burstLeft > 0) {
+    ctx.fillStyle = 'rgba(248,81,73,.9)';
+    ctx.font = '700 12px ' + MONO;
+    ctx.textAlign = 'left';
+    const blink = Math.sin(now * 6) > 0;
+    if (blink) ctx.fillText('⚡ TRAFFIC BURST x3 — ' + fmt(state.burstLeft) + ' с', 12, 18);
+  }
+  if (state.cooling) {
+    ctx.fillStyle = 'rgba(57,197,207,.9)';
+    ctx.font = '700 12px ' + MONO;
+    ctx.textAlign = 'right';
+    ctx.fillText('❄ EMERGENCY COOLING ACTIVE', w - 12, 18);
+  }
+}
+
+const MONO = "'Cascadia Mono',Consolas,monospace";
+
+function drawRack(ctx, s, r, now) {
+  const col = tempColor(s.temp, s.online);
+  const x = r.x, y = r.y, w = r.w, h = r.h;
+
+  // Тепловое свечение вокруг стойки
+  if (s.online && s.temp > 45) {
+    const heat = clamp((s.temp - 45) / 55, 0, 1);
+    const g = ctx.createRadialGradient(x + w / 2, y + h / 2, 10, x + w / 2, y + h / 2, Math.max(w, h));
+    g.addColorStop(0, `rgba(248,81,73,${0.16 * heat})`);
+    g.addColorStop(1, 'rgba(248,81,73,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - w / 2, y - h / 2, w * 2, h * 2);
+  }
+
+  // Корпус стойки
+  ctx.fillStyle = s.online ? '#141b25' : '#0e1218';
+  ctx.strokeStyle = col;
+  ctx.lineWidth = s.online ? 1.5 : 1;
+  roundRect(ctx, x, y, w, h, 6);
+  ctx.fill(); ctx.stroke();
+
+  // Заголовок
+  ctx.fillStyle = s.online ? '#c9d1d9' : '#4a5560';
+  ctx.font = '700 12px ' + MONO;
+  ctx.textAlign = 'left';
+  ctx.fillText(s.name, x + 10, y + 18);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = col;
+  ctx.fillText(s.online ? fmt(s.temp) + '°C' : 'OFF', x + w - 10, y + 18);
+
+  // Статус-лампа
+  ctx.beginPath();
+  ctx.arc(x + w - 10, y + 30, 4, 0, 7);
+  ctx.fillStyle = col;
+  if (s.online && s.temp >= T_CRIT && Math.sin(now * 8) > 0) {
+    ctx.shadowColor = col; ctx.shadowBlur = 10;
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  if (!s.online) {
+    ctx.fillStyle = '#4a5560';
+    ctx.font = '700 13px ' + MONO;
+    ctx.textAlign = 'center';
+    ctx.fillText('⏻ ПИТАНИЕ OFF', x + w / 2, y + h / 2);
+    ctx.font = '10px ' + MONO;
+    ctx.fillText('клик — включить', x + w / 2, y + h / 2 + 16);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  // Полки-юниты с LED-индикаторами нагрузки
+  const uy = y + 38, uh = (h - 96) / 7;
+  for (let u = 0; u < 7; u++) {
+    const sy = uy + u * uh;
+    ctx.fillStyle = '#0d1218';
+    ctx.fillRect(x + 10, sy, w - 40, uh - 3);
+    const load = clamp(s.cpu + 0.12 * Math.sin(now * 3 + u * 1.7 + s.id), 0, 1);
+    for (let l = 0; l < 5; l++) {
+      const on = load * 5 > l;
+      ctx.fillStyle = on ? (load > 0.85 ? '#f85149' : load > 0.6 ? '#d29922' : '#3fb950') : '#1c2733';
+      ctx.fillRect(x + 14 + l * 7, sy + (uh - 3) / 2 - 1.5, 4, 3);
+    }
+  }
+
+  // Вентилятор (вращается по fanSpin)
+  const fx = x + w - 20, fy = uy + 12;
+  ctx.save();
+  ctx.translate(fx, fy);
+  ctx.rotate(now * s.fanSpin * 9);
+  ctx.strokeStyle = state.cooling ? '#39c5cf' : '#3b4a63';
+  ctx.lineWidth = 2;
+  for (let b = 0; b < 3; b++) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, b * 2.09, b * 2.09 + 1.2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(fx, fy, 8.5, 0, 7);
+  ctx.strokeStyle = '#1c2733'; ctx.lineWidth = 1; ctx.stroke();
+
+  // Полосы CPU / VRAM
+  const barY = y + h - 46;
+  drawBar(ctx, x + 10, barY, w - 20, 7, s.cpu, '#58a6ff', 'CPU ' + Math.round(s.cpu * 100) + '%');
+  drawBar(ctx, x + 10, barY + 17, w - 20, 7, s.vram, '#bc8cff', 'VRAM ' + Math.round(s.vram * 100) + '%');
+
+  // Термометр справа
+  const tx = x + w - 8, ty = uy, th = h - 96;
+  ctx.fillStyle = '#0d1218';
+  ctx.fillRect(tx, ty, 4, th);
+  const frac = clamp((s.temp - AMBIENT) / (110 - AMBIENT), 0, 1);
+  ctx.fillStyle = col;
+  ctx.fillRect(tx, ty + th * (1 - frac), 4, th * frac);
+
+  // Метки под стойкой
+  ctx.fillStyle = '#6e7f8d';
+  ctx.font = '10px ' + MONO;
+  ctx.textAlign = 'left';
+  ctx.fillText('conn ' + s.conn + ' · ' + Math.round(s.rps) + ' rps', x + 2, y + h + 14);
+  if (s.throttle > 0.5) {
+    ctx.fillStyle = Math.sin(now * 7) > 0 ? '#f0883e' : 'rgba(0,0,0,0)';
+    ctx.textAlign = 'right';
+    ctx.fillText('THROTTLE', x + w - 2, y + h + 14);
+  }
+  ctx.textAlign = 'left';
+}
+
+function drawBar(ctx, x, y, w, hgt, v, color, label) {
+  ctx.fillStyle = '#0d1218';
+  ctx.fillRect(x, y, w, hgt);
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w * clamp(v, 0, 1), hgt);
+  ctx.strokeStyle = '#1c2733';
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, hgt - 1);
+  ctx.fillStyle = '#8b98a5';
+  ctx.font = '9px ' + MONO;
+  ctx.fillText(label, x + 2, y - 2);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// ---------- Тултип и ввод ----------
+let hoverIdx = -1, mouseX = -1, mouseY = -1;
+
+function drawTooltip(ctx, s) {
+  const lines = [
+    s.name + (s.online ? '' : ' [OFFLINE]'),
+    'CPU ' + Math.round(s.cpu * 100) + '%   VRAM ' + Math.round(s.vram * 100) + '%',
+    'Темп. ' + fmt(s.temp) + ' °C',
+    'Conn ' + s.conn + '   RPS ' + Math.round(s.rps),
+    'Вентилятор ' + Math.round(s.fanSpin * 100) + '%'
+  ];
+  ctx.font = '11px ' + MONO;
+  const lw = Math.max(...lines.map(l => ctx.measureText(l).width)) + 20;
+  const lh = lines.length * 16 + 12;
+  let tx = mouseX + 16, ty = mouseY + 16;
+  if (tx + lw > CW - 6) tx = mouseX - lw - 12;
+  if (ty + lh > CH - 6) ty = mouseY - lh - 12;
+  ctx.fillStyle = 'rgba(13,17,23,.95)';
+  ctx.strokeStyle = '#2c3e50';
+  roundRect(ctx, tx, ty, lw, lh, 5);
+  ctx.fill(); ctx.stroke();
+  ctx.textAlign = 'left';
+  lines.forEach((l, i) => {
+    ctx.fillStyle = i === 0 ? '#58a6ff' : '#c9d1d9';
+    ctx.fillText(l, tx + 10, ty + 18 + i * 16);
+  });
+}
+
+function rackAt(px, py) {
+  for (let i = 0; i < rackRects.length; i++) {
+    const r = rackRects[i];
+    if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return i;
+  }
+  return -1;
+}
+
+clusterCv.addEventListener('mousemove', e => {
+  const rect = clusterCv.getBoundingClientRect();
+  mouseX = e.clientX - rect.left;
+  mouseY = e.clientY - rect.top;
+  hoverIdx = rackAt(mouseX, mouseY);
+  clusterCv.style.cursor = hoverIdx >= 0 ? 'pointer' : 'default';
+});
+clusterCv.addEventListener('mouseleave', () => { hoverIdx = -1; });
+clusterCv.addEventListener('click', e => {
+  const rect = clusterCv.getBoundingClientRect();
+  const idx = rackAt(e.clientX - rect.left, e.clientY - rect.top);
+  if (idx >= 0) toggleServer(idx, 'manual');
+});
+
+function toggleServer(idx, source) {
+  const s = servers[idx];
+  if (s.online) {
+    s.online = false;
+    s.shutdownCooldown = 8;
+    log(`${s.name}: питание отключено оператором`, 'warn');
+  } else {
+    s.online = true;
+    s.shutdownCooldown = 0;
+    s.temp = Math.max(s.temp, AMBIENT + 8);
+    s.cpu = 0.05; s.vram = 0.1; s.conn = 0;
+    log(`${s.name}: узел запущен и выведен в балансировку`, 'ok');
+  }
+}
+
+// ============================================================
+//  ГРАФИКИ (энергия / задержка)
+// ============================================================
+const powerCv = document.getElementById('powerChart');
+const latCv = document.getElementById('latChart');
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const pow = Math.pow(10, Math.floor(Math.log10(v)));
+  const n = v / pow;
+  const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+  return nice * pow;
+}
+
+function drawChart(cv, hist, color, unit, yMaxHint) {
+  const { w, h } = fitCanvas(cv);
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#0d1218';
+  ctx.fillRect(0, 0, w, h);
+
+  const padL = 44, padR = 10, padT = 12, padB = 18;
+  const iw = w - padL - padR, ih = h - padT - padB;
+
+  let maxV = yMaxHint || 1;
+  for (const v of hist) if (v > maxV) maxV = v;
+  maxV = niceMax(maxV);
+
+  // Сетка и подписи
+  ctx.strokeStyle = 'rgba(28,39,51,.8)';
+  ctx.fillStyle = '#6e7f8d';
+  ctx.font = '9px ' + MONO;
+  ctx.textAlign = 'right';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + ih * (1 - i / 4);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(fmt(maxV * i / 4, maxV < 10 ? 1 : 0), padL - 6, y + 3);
+  }
+  ctx.textAlign = 'left';
+  ctx.fillText('-60с', padL, h - 5);
+  ctx.textAlign = 'right';
+  ctx.fillText('сейчас', w - padR, h - 5);
+
+  if (hist.length < 2) return;
+
+  // Линия + заполнение
+  const stepX = iw / 239;
+  ctx.beginPath();
+  for (let i = 0; i < hist.length; i++) {
+    const x = padL + iw - (hist.length - 1 - i) * stepX;
+    const y = padT + ih * (1 - clamp(hist[i] / maxV, 0, 1));
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  const lastX = padL + iw;
+  ctx.lineTo(lastX, padT + ih);
+  ctx.lineTo(lastX - (hist.length - 1) * stepX, padT + ih);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
+  grad.addColorStop(0, color.replace('rgb', 'rgba').replace(')', ',.25)'));
+  grad.addColorStop(1, color.replace('rgb', 'rgba').replace(')', ',.02)'));
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Текущее значение
+  const cur = hist[hist.length - 1];
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(lastX, padT + ih * (1 - clamp(cur / maxV, 0, 1)), 3, 0, 7);
+  ctx.fill();
+  ctx.font = '700 11px ' + MONO;
+  ctx.textAlign = 'right';
+  ctx.fillText(fmt(cur) + ' ' + unit, w - padR - 4, padT + 12);
+}
+
+// ============================================================
+//  ПАНЕЛЬ УПРАВЛЕНИЯ
+// ============================================================
+const btnBurst = document.getElementById('btnBurst');
+const btnIdle = document.getElementById('btnIdle');
+const btnCooling = document.getElementById('btnCooling');
+const btnKillAll = document.getElementById('btnKillAll');
+const btnRestore = document.getElementById('btnRestore');
+const btnClearLog = document.getElementById('btnClearLog');
+const algoSeg = document.getElementById('algoSeg');
+
+btnBurst.addEventListener('click', () => {
+  state.burstLeft = BURST_TIME;
+  log(`РУЧНОЙ ВСПЛЕСК: поток увеличен до x${BURST_MULT} на ${BURST_TIME} с`, 'warn');
+});
+btnIdle.addEventListener('click', () => {
+  state.burstLeft = 0;
+  log('Режим холостого хода: трафик сброшен к минимуму', 'info');
+});
+btnCooling.addEventListener('click', () => {
+  state.cooling = !state.cooling;
+  btnCooling.classList.toggle('on', state.cooling);
+  btnCooling.textContent = state.cooling
+    ? '❄ Аварийное охлаждение: ВКЛ'
+    : '❄ Аварийное охлаждение: ВЫКЛ';
+  log(state.cooling
+    ? 'АВАРИЙНОЕ ОХЛАЖДЕНИЕ запущено — контур x2.4, расход +3.4 кВт'
+    : 'Аварийное охлаждение остановлено', state.cooling ? 'warn' : 'ok');
+});
+btnKillAll.addEventListener('click', () => {
+  let n = 0;
+  for (const s of servers) if (s.online) { s.online = false; s.shutdownCooldown = 8; n++; }
+  log(`Массовое отключение: ${n} узл. обесточены`, 'crit');
+});
+btnRestore.addEventListener('click', () => {
+  let n = 0;
+  for (const s of servers) if (!s.online) {
+    s.online = true; s.shutdownCooldown = 0;
+    s.cpu = 0.05; s.vram = 0.1; s.temp = Math.max(s.temp, AMBIENT + 8);
+    n++;
+  }
+  log(`Восстановлено узлов: ${n}`, 'ok');
+});
+btnClearLog.addEventListener('click', () => { logBody.innerHTML = ''; });
+
+algoSeg.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-algo]');
+  if (!btn) return;
+  state.algo = btn.dataset.algo;
+  state.rrIndex = 0;
+  for (const b of algoSeg.children) b.classList.toggle('active', b === btn);
+  const names = { rr: 'ROUND ROBIN', lc: 'LEAST CONNECTIONS', st: 'SMART THERMAL' };
+  log('Алгоритм балансировки переключён: ' + names[state.algo], 'algo');
+});
+
+// ============================================================
+//  HUD И ГЛАВНЫЙ ЦИКЛ (60 FPS)
+// ============================================================
+const $ = id => document.getElementById(id);
+const hud = {
+  clock: $('hudClock'), uptime: $('hudUptime'), power: $('hudPower'),
+  lat: $('hudLat'), rps: $('hudRps'), nodes: $('hudNodes'),
+  roTemp: $('roTemp'), roCpu: $('roCpu'), roQueue: $('roQueue'), roPue: $('roPue'),
+  powerNow: $('powerNow'), latNow: $('latNow'), dot: $('clusterDot')
+};
+let hudAcc = 0;
+const startMs = Date.now();
+
+function updateHud(res) {
+  hud.clock.textContent = new Date().toLocaleTimeString('ru-RU');
+  const up = ((Date.now() - startMs) / 1000) | 0;
+  hud.uptime.textContent = String((up / 60) | 0).padStart(2, '0') + ':' + String(up % 60).padStart(2, '0');
+  hud.power.textContent = fmt(state.powerFacility) + ' кВт';
+  hud.lat.textContent = fmt(state.latency, 0) + ' мс';
+  hud.rps.textContent = Math.round(state.arrivals);
+  hud.nodes.textContent = res.nOn + '/' + NODE_COUNT;
+  hud.nodes.style.color = res.nOn < NODE_COUNT ? '#f85149' : '';
+
+  hud.powerNow.textContent = fmt(state.powerFacility) + ' кВт';
+  hud.latNow.textContent = fmt(state.latency, 0) + ' мс';
+
+  hud.roTemp.textContent = fmt(res.avgTemp) + '°C';
+  hud.roTemp.className = res.avgTemp < T_WARN ? 'ok' : res.avgTemp < T_CRIT ? 'warn' : 'crit';
+  let maxCpu = 0;
+  for (const s of servers) maxCpu = Math.max(maxCpu, s.cpu);
+  hud.roCpu.textContent = Math.round(maxCpu * 100) + '%';
+  hud.roCpu.className = maxCpu > 0.9 ? 'crit' : maxCpu > 0.7 ? 'warn' : '';
+  hud.roQueue.textContent = Math.round(state.queue);
+  hud.roQueue.className = state.queue > 0 ? 'crit' : 'ok';
+  hud.roPue.textContent = fmt(state.pue, 2);
+  hud.roPue.className = state.pue > 1.5 ? 'warn' : 'ok';
+
+  hud.dot.className = 'dot' + (res.maxTemp >= T_CRIT ? ' crit' : res.maxTemp >= T_WARN ? ' warn' : '');
+}
+
+let lastTs = performance.now();
+
+function frame(ts) {
+  // dt с защитой от скачков (переключение вкладок, лаги)
+  const dt = clamp((ts - lastTs) / 1000, 0, 0.1);
+  lastTs = ts;
+
+  const res = step(dt);
+  drawCluster(ts / 1000);
+  drawChart(powerCv, state.histPower, 'rgb(210,153,34)', 'кВт');
+  drawChart(latCv, state.histLat, 'rgb(88,166,255)', 'мс', 50);
+
+  hudAcc += dt;
+  if (hudAcc >= 0.25) { hudAcc = 0; updateHud(res); }
+
+  requestAnimationFrame(frame);
+}
+
+log('Балансировщик активен. Ожидаемый поток: ~' + BASE_RPS + ' req/s', 'sys');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
